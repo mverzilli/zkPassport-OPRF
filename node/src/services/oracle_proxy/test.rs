@@ -31,6 +31,7 @@ pub(crate) enum OracleCall {
     V1FaceMatch {
         blinded_query: ark_babyjubjub::EdwardsAffine,
         proofs: Vec<ZKPassportProofResult>,
+        registry_chain: Option<String>,
     },
 }
 
@@ -129,10 +130,12 @@ impl OracleProxy for TestOracleProxy {
         &self,
         blinded_query: ark_babyjubjub::EdwardsAffine,
         proofs: &[ZKPassportProofResult],
+        registry_chain: Option<&str>,
     ) -> Result<()> {
         self.outcome(OracleCall::V1FaceMatch {
             blinded_query,
             proofs: proofs.to_vec(),
+            registry_chain: registry_chain.map(str::to_owned),
         })
     }
 }

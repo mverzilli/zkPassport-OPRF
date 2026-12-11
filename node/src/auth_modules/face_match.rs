@@ -40,7 +40,11 @@ impl OprfRequestAuthenticator for FaceMatchAuthenticator {
         metrics::auth_module::inc_face_match();
         tracing::trace!("handling v1 face-match");
         self.proxy
-            .v1_face_match(request.blinded_query, &request.auth.proofs)
+            .v1_face_match(
+                request.blinded_query,
+                &request.auth.proofs,
+                request.auth.registry_chain.as_deref(),
+            )
             .await
             .inspect_err(OracleError::log)
             .map_err(|err| OprfRequestAuthenticatorError::from(AuthErrorKind::from(err)))?;
@@ -94,17 +98,19 @@ mod tests {
     #[tokio::test]
     async fn success_test() -> eyre::Result<()> {
         let fixture = zkpassport_oprf_test_utils::fixtures::load_fixture_data();
-        let request = build_request(fixture, customer_key_id());
+        let mut request = build_request(fixture, customer_key_id());
+        request.auth.registry_chain = Some("aztec_testnet".to_owned());
         let oracle = Arc::new(TestOracleProxy::accept());
         let auth_service = FaceMatchAuthenticator::init(oracle.clone());
         let oprf_key = auth_service.authenticate(&request).await?;
         assert_eq!(oprf_key, OprfKeyId::from(customer_key_id()));
-        // the oracle verifies the proofs against the blinded query of this request
+        // the oracle verifies the proofs against this request's blinded query and registry chain
         assert_eq!(
             oracle.take_calls(),
             vec![OracleCall::V1FaceMatch {
                 blinded_query: request.blinded_query,
                 proofs: request.auth.proofs.clone(),
+                registry_chain: Some("aztec_testnet".to_owned()),
             }]
         );
         Ok(())

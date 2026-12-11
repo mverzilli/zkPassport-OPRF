@@ -29,6 +29,8 @@ const ROTATE_PATH: &str = "oprf/v2/rotate";
 struct FaceMatchRequest<'a> {
     blinded_unique_identifier: HexPoint,
     proofs: &'a [ZKPassportProofResult],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    registry_chain: Option<&'a str>,
 }
 
 /// Request body of `oprf/v2/identify`.
@@ -266,10 +268,12 @@ impl OracleProxy for ProofVerifierOracle {
         &self,
         blinded_query: ark_babyjubjub::EdwardsAffine,
         proofs: &[ZKPassportProofResult],
+        registry_chain: Option<&str>,
     ) -> Result<()> {
         let request = FaceMatchRequest {
             blinded_unique_identifier: HexPoint(blinded_query),
             proofs,
+            registry_chain,
         };
         let start = Instant::now();
         let result = self.post(&self.endpoints.face_match, &request).await;
@@ -376,20 +380,22 @@ mod tests {
         serve(app, RetryLayerConfig::disabled())
     }
 
-    async fn face_match(oracle: &ProofVerifierOracle) -> Result<()> {
+    async fn face_match(oracle: &ProofVerifierOracle, registry_chain: Option<&str>) -> Result<()> {
         let fixture = zkpassport_oprf_test_utils::fixtures::load_fixture_data();
         let blinding_factor = taceo_oprf::core::oprf::BlindingFactor::from_scalar(fixture.beta)
             .expect("Invalid blinding factor");
         let blinded_query =
             taceo_oprf::core::oprf::client::blind_query(fixture.private_nullifier, blinding_factor)
                 .blinded_query();
-        oracle.v1_face_match(blinded_query, &fixture.proofs).await
+        oracle
+            .v1_face_match(blinded_query, &fixture.proofs, registry_chain)
+            .await
     }
 
     #[tokio::test]
     async fn face_match_ok_test() -> eyre::Result<()> {
         let (_server, oracle) = mock_oracle(AxumStatus::OK, json!({ "verified": true }))?;
-        face_match(&oracle).await?;
+        face_match(&oracle, None).await?;
         Ok(())
     }
 
@@ -399,7 +405,7 @@ mod tests {
             AxumStatus::BAD_REQUEST,
             json!({ "verified": false, "error": "invalid proof" }),
         )?;
-        let err = face_match(&oracle).await.expect_err("Should fail");
+        let err = face_match(&oracle, None).await.expect_err("Should fail");
         assert!(matches!(err, OracleError::BadRequest(msg) if msg == "invalid proof"));
         Ok(())
     }
@@ -407,7 +413,7 @@ mod tests {
     #[tokio::test]
     async fn face_match_bad_request_without_reason_test() -> eyre::Result<()> {
         let (_server, oracle) = mock_oracle(AxumStatus::BAD_REQUEST, json!({ "verified": false }))?;
-        let err = face_match(&oracle).await.expect_err("Should fail");
+        let err = face_match(&oracle, None).await.expect_err("Should fail");
         assert!(matches!(err, OracleError::BadRequest(msg) if msg == "unknown"));
 
         let app = Router::new().route(
@@ -415,7 +421,7 @@ mod tests {
             post(|| async { (AxumStatus::BAD_REQUEST, "not json") }),
         );
         let (_server, oracle) = serve(app, RetryLayerConfig::disabled())?;
-        let err = face_match(&oracle).await.expect_err("Should fail");
+        let err = face_match(&oracle, None).await.expect_err("Should fail");
         assert!(matches!(err, OracleError::BadRequest(msg) if msg == "unknown"));
         Ok(())
     }
@@ -426,7 +432,7 @@ mod tests {
             AxumStatus::INTERNAL_SERVER_ERROR,
             json!({ "error": "boom" }),
         )?;
-        let err = face_match(&oracle).await.expect_err("Should fail");
+        let err = face_match(&oracle, None).await.expect_err("Should fail");
         assert!(matches!(
             err,
             OracleError::UnexpectedStatusCode { status, .. } if status == StatusCode::INTERNAL_SERVER_ERROR
@@ -453,7 +459,7 @@ mod tests {
             verifier_request_max_attempts: 2,
         };
         let (_server, oracle) = serve(app, retry)?;
-        let err = face_match(&oracle).await.expect_err("Should fail");
+        let err = face_match(&oracle, None).await.expect_err("Should fail");
         assert!(matches!(err, OracleError::OracleTimeout));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         Ok(())
@@ -470,7 +476,7 @@ mod tests {
             RetryLayerConfig::disabled(),
             NonZeroUsize::MIN,
         )?;
-        let err = face_match(&oracle).await.expect_err("Should fail");
+        let err = face_match(&oracle, None).await.expect_err("Should fail");
         assert!(matches!(err, OracleError::OracleNotReachable(err) if err.is_connect()));
         Ok(())
     }
@@ -486,17 +492,20 @@ mod tests {
             }),
         );
         let (_server, oracle) = serve(app, RetryLayerConfig::disabled())?;
-        face_match(&oracle).await?;
+        face_match(&oracle, None).await?;
         let body = rx.recv().await.expect("oracle received a request");
         // the expected values were produced by zkPassport, not by our serialization
         let fixture = zkpassport_oprf_test_utils::fixtures::load_fixture_json();
-        assert_eq!(
-            body,
-            json!({
-                "blinded_unique_identifier": fixture["blinded_unique_identifier"],
-                "proofs": fixture["proofs"],
-            })
-        );
+        let mut expected = json!({
+            "blinded_unique_identifier": fixture["blinded_unique_identifier"],
+            "proofs": fixture["proofs"],
+        });
+        assert_eq!(body, expected);
+
+        face_match(&oracle, Some("aztec_testnet")).await?;
+        let body = rx.recv().await.expect("oracle received a request");
+        expected["registry_chain"] = json!("aztec_testnet");
+        assert_eq!(body, expected);
         Ok(())
     }
 
@@ -522,7 +531,7 @@ mod tests {
             verifier_request_max_attempts: 1,
         };
         let (_server, oracle) = serve(app, retry)?;
-        face_match(&oracle).await?;
+        face_match(&oracle, None).await?;
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         Ok(())
     }

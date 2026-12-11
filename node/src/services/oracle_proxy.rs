@@ -299,10 +299,12 @@ pub trait OracleProxy {
         proofs: &[ZKPassportProofResult],
     ) -> Result<()>;
 
-    /// Verifies the proofs of a v1 face-match request.
+    /// Verifies the proofs of a v1 face-match request against the registries of
+    /// `registry_chain`, or of the oracle's default chain when it is `None`.
     async fn v1_face_match(
         &self,
         blinded_query: ark_babyjubjub::EdwardsAffine,
         proofs: &[ZKPassportProofResult],
+        registry_chain: Option<&str>,
     ) -> Result<()>;
 }

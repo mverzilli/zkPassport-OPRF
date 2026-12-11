@@ -149,6 +149,11 @@ pub struct FaceMatchRequestAuth {
     pub oprf_key_id: NonIdentifierOprfKeyId,
     /// zkPassport proofs that attest to the user's identity.
     pub proofs: Vec<ZKPassportProofResult>,
+    /// The chain whose registries hold the roots the proofs were made against, as the oracle
+    /// names it. The node forwards it to the oracle unchecked; without it the oracle picks the
+    /// chain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_chain: Option<String>,
 }
 
 impl FaceMatchRequestAuth {
@@ -158,6 +163,7 @@ impl FaceMatchRequestAuth {
         Self {
             oprf_key_id,
             proofs,
+            registry_chain: None,
         }
     }
 }
@@ -445,6 +451,19 @@ mod tests {
     fn identify_request_auth_wire_format() {
         let auth = IdentifyRequestAuth::new(vec![]);
         assert_wire_format(&auth, &json!({ "proofs": [] }));
+    }
+
+    #[test]
+    fn face_match_request_auth_wire_format() {
+        let oprf_key_id =
+            NonIdentifierOprfKeyId::new(U160::from(7)).expect("not the identifier key");
+        let mut auth = FaceMatchRequestAuth::new(oprf_key_id, vec![]);
+        assert_wire_format(&auth, &json!({ "oprf_key_id": "0x7", "proofs": [] }));
+
+        auth.registry_chain = Some("aztec_testnet".to_owned());
+        let expected =
+            json!({ "oprf_key_id": "0x7", "proofs": [], "registry_chain": "aztec_testnet" });
+        assert_wire_format(&auth, &expected);
     }
 
     #[test]
